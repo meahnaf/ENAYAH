@@ -1,0 +1,18 @@
+# Pilot-only override. Do not use the base compose file by itself for a pilot:
+# its backend command runs seed_data.py, which inserts demonstration records.
+services:
+  postgres:
+    container_name: enayah-pilot-postgres
+    ports: !override
+      - "127.0.0.1:55440:5432"
+
+  backend:
+    container_name: enayah-pilot-backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: !override
+      - "127.0.0.1:8001:8000"
+
+  frontend:
+    container_name: enayah-pilot-frontend
+    ports: !override
+      - "127.0.0.1:3001:3000"

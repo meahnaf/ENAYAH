@@ -73,7 +73,7 @@ const ReleaseScanPage: React.FC = () => {
         <CameraScanner enabled={!busy && !pallet} onScan={(value) => { setPalletId(value); void findPallet(value); }} />
         <div className="form-group">
           <label className="label" htmlFor="release-pallet-id">Pallet ID</label>
-          <input id="release-pallet-id" className="input" value={palletId} onChange={(event) => setPalletId(event.target.value)} placeholder="Scan or enter pallet ID" />
+          <input id="release-pallet-id" className="input" value={palletId} onChange={(event) => setPalletId(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void findPallet(); } }} autoFocus placeholder="Scan or enter pallet ID" />
         </div>
         <button type="button" className="button button-primary" onClick={() => void findPallet()} disabled={busy || !palletId.trim()}>
           {busy ? 'Loading...' : 'Find pallet'}

@@ -10,6 +10,7 @@ const PalletScanPage: React.FC = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [manualEntry, setManualEntry] = useState(false);
+  const [itemLines, setItemLines] = useState([{ item_code: '', control_number: '', batch_number: '', quantity: '' }]);
 
   const handleScan = async () => {
     if (!palletId.trim()) {
@@ -73,6 +74,14 @@ const PalletScanPage: React.FC = () => {
       setError('Please enter a pallet ID');
       return;
     }
+    const incompleteLine = itemLines.some((line) => {
+      const touched = line.item_code.trim() || line.control_number.trim() || line.batch_number.trim() || line.quantity.trim();
+      return Boolean(touched) && (!line.item_code.trim() || !line.control_number.trim() || Number(line.quantity) <= 0);
+    });
+    if (incompleteLine) {
+      setError('Complete the item code, control number, and positive quantity for each entered line.');
+      return;
+    }
 
     setLoading(true);
     setError('');
@@ -82,6 +91,9 @@ const PalletScanPage: React.FC = () => {
       const newPallet = await palletService.createPallet({
         pallet_id: palletId,
         load_type: LoadType.STORAGE,
+        item_lines: itemLines
+          .filter((line) => line.item_code.trim() && line.control_number.trim() && Number(line.quantity) > 0)
+          .map((line) => ({ ...line, quantity: Number(line.quantity) })),
       });
       setPallet(newPallet);
       setSuccess(`Pallet ${palletId} created successfully`);
@@ -97,6 +109,7 @@ const PalletScanPage: React.FC = () => {
     setPallet(null);
     setError('');
     setSuccess('');
+    setItemLines([{ item_code: '', control_number: '', batch_number: '', quantity: '' }]);
   };
 
   const getStatusBadgeClass = (status: PalletStatus) => {
@@ -148,10 +161,24 @@ const PalletScanPage: React.FC = () => {
             <CameraScanner enabled={!manualEntry} onScan={setPalletId} />
             <div className="form-group">
               <label className="label">Scanned pallet ID</label>
-              <input className="input" value={palletId} onChange={(e) => setPalletId(e.target.value)} placeholder="Scan a code or enter pallet ID" />
+            <input className="input" value={palletId} onChange={(e) => setPalletId(e.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void handleScan(); } }} autoFocus placeholder="Scan a code or enter pallet ID" />
             </div>
           </>
         )}
+
+        <section aria-label="Pallet item lines" style={{ marginBottom: 20 }}>
+          <h2>Item lines (optional)</h2>
+          {itemLines.map((line, index) => (
+            <div className="grid grid-2" key={index} style={{ marginBottom: 10 }}>
+              <input className="input" aria-label={`Item code ${index + 1}`} value={line.item_code} onChange={(event) => setItemLines((rows) => rows.map((row, rowIndex) => rowIndex === index ? { ...row, item_code: event.target.value } : row))} placeholder="Product code" />
+              <input className="input" aria-label={`Control number ${index + 1}`} value={line.control_number} onChange={(event) => setItemLines((rows) => rows.map((row, rowIndex) => rowIndex === index ? { ...row, control_number: event.target.value } : row))} placeholder="Control number" />
+              <input className="input" aria-label={`Batch number ${index + 1}`} value={line.batch_number} onChange={(event) => setItemLines((rows) => rows.map((row, rowIndex) => rowIndex === index ? { ...row, batch_number: event.target.value } : row))} placeholder="Batch number" />
+              <input className="input" aria-label={`Quantity ${index + 1}`} type="number" min="0.01" step="0.01" value={line.quantity} onChange={(event) => setItemLines((rows) => rows.map((row, rowIndex) => rowIndex === index ? { ...row, quantity: event.target.value } : row))} placeholder="Required quantity" />
+              {itemLines.length > 1 && <button type="button" className="button button-warning" onClick={() => setItemLines((rows) => rows.filter((_, rowIndex) => rowIndex !== index))}>Remove line</button>}
+            </div>
+          ))}
+          <button type="button" className="button button-warning" onClick={() => setItemLines((rows) => [...rows, { item_code: '', control_number: '', batch_number: '', quantity: '' }])}>Add item line</button>
+        </section>
 
         <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
           <button
@@ -213,6 +240,21 @@ const PalletScanPage: React.FC = () => {
               <div>{pallet.received_datetime ? new Date(pallet.received_datetime).toLocaleString() : 'N/A'}</div>
             </div>
           </div>
+
+          {pallet.item_lines?.length ? (
+            <div className="table-container" style={{ marginBottom: 20 }}>
+              <h3>Registered item lines</h3>
+              <table>
+                <thead><tr><th>Product Code</th><th>Control Number</th><th>Batch</th><th>Quantity</th><th>Active</th></tr></thead>
+                <tbody>{pallet.item_lines.map((line) => (
+                  <tr key={line.id}>
+                    <td>{line.item_code || 'Missing'}</td><td>{line.control_number || 'Missing'}</td>
+                    <td>{line.batch_number || '—'}</td><td>{line.quantity}</td><td>{line.active ? 'Yes' : 'No'}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : null}
 
           {pallet.status === PalletStatus.RECEIVED || pallet.status === PalletStatus.SCANNED ? (
             <button

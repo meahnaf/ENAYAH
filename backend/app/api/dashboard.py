@@ -1,13 +1,16 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
 from sqlalchemy import func
+from sqlalchemy.orm import Session
+
 from app.core.database import get_db
-from app.models.pallet import Pallet, PalletStatus, LoadType
+from app.core.deps import require_role
+from app.crud.pallet import calculate_operational_status
+from app.crud.location import reconcile_rack_occupancy
+from app.models.location import Location
+from app.models.pallet import OperationalPalletStatus, Pallet, PalletStatus
 from app.models.user import User as UserModel, UserRole
-from app.core.deps import get_current_active_user, require_role
-from datetime import datetime, timedelta, timezone
-from app.core.config import settings
-from app.crud.pallet import refresh_release_eligibility
 
 router = APIRouter()
 
@@ -15,73 +18,72 @@ router = APIRouter()
 @router.get("/")
 async def get_dashboard(
     db: Session = Depends(get_db),
-    current_user: UserModel = Depends(require_role(UserRole.SUPERVISOR, UserRole.ADMIN))
+    current_user: UserModel = Depends(require_role(UserRole.SUPERVISOR, UserRole.ADMIN)),
 ):
-    refresh_release_eligibility(db, current_user.id)
+    # Statuses are derived for this response only. A GET must not refresh,
+    # persist, or commit operational status changes.
     now = datetime.now(timezone.utc)
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    
-    # Count pallets by status
-    status_counts = db.query(
-        Pallet.status,
-        func.count(Pallet.id)
-    ).group_by(Pallet.status).all()
-    
-    status_dict = {status.value: count for status, count in status_counts}
-    
-    # Today's counts
-    received_today = db.query(func.count(Pallet.id)).filter(
-        Pallet.received_datetime >= today
-    ).scalar() or 0
-    
-    wrapped_today = db.query(func.count(Pallet.id)).filter(
-        Pallet.wrapped_datetime >= today
-    ).scalar() or 0
-    
-    putaway_today = db.query(func.count(Pallet.id)).filter(
-        Pallet.putaway_datetime >= today
-    ).scalar() or 0
-    
-    released_today = db.query(func.count(Pallet.id)).filter(
-        Pallet.actual_release_datetime >= today
-    ).scalar() or 0
-    
-    dispatched_today = db.query(func.count(Pallet.id)).filter(
-        Pallet.dispatched_datetime >= today
-    ).scalar() or 0
-    
-    # Direct out today
-    direct_out_today = db.query(func.count(Pallet.id)).filter(
-        Pallet.load_type == LoadType.DIRECT_OUT,
-        Pallet.dispatched_datetime >= today
-    ).scalar() or 0
-    
-    # Overdue holds
-    overdue_count = db.query(func.count(Pallet.id)).filter(
-        Pallet.status.in_([PalletStatus.IN_RACK_HOLD, PalletStatus.RELEASE_ELIGIBLE]),
-        Pallet.expected_release_datetime < now
-    ).scalar() or 0
-    
-    # QC pending
-    qc_pending = status_dict.get(PalletStatus.QC_HOLD.value, 0)
-    
-    return {
-        "today": {
-            "received": received_today,
-            "wrapped": wrapped_today,
-            "ready_for_putaway": status_dict.get(PalletStatus.READY_FOR_PUTAWAY.value, 0),
-            "put_away": putaway_today,
-            "released": released_today,
-            "direct_out": direct_out_today,
-            "qc_pending": qc_pending,
-            "over_48_hours": overdue_count
-        },
-        "backlog": {
-            "unscanned": status_dict.get(PalletStatus.RECEIVED.value, 0),
-            "waiting_for_wrapping": status_dict.get(PalletStatus.SCANNED.value, 0),
-            "ready_for_putaway": status_dict.get(PalletStatus.READY_FOR_PUTAWAY.value, 0),
-            "qc_pending": qc_pending,
-            "overdue_hold": overdue_count,
-            "quarantine": status_dict.get(PalletStatus.QUARANTINE.value, 0)
+    pallets = db.query(Pallet).order_by(Pallet.id).all()
+    status_values = [status.value for status in OperationalPalletStatus]
+    status_counts = {status: 0 for status in status_values}
+    pallet_statuses = []
+    status_exceptions = []
+    ready_pallets = []
+    for pallet in pallets:
+        result = calculate_operational_status(db, pallet, now)
+        status_counts[result["status"]] += 1
+        summary = {
+            "pallet_id": pallet.pallet_id,
+            "status": result["status"],
+            "exceptions": result["exceptions"],
         }
+        pallet_statuses.append(summary)
+        if result["exceptions"]:
+            status_exceptions.append(summary)
+        if result["status"] == OperationalPalletStatus.READY_TO_TRANSFER.value:
+            ready_pallets.append({
+                **summary,
+                "load_number": pallet.load_number,
+                "received_datetime": pallet.received_datetime,
+            })
+
+    total_pallets = len(pallets)
+    categorized_pallets = sum(status_counts.values())
+    occupied_racks = db.query(func.count(Location.id)).filter(Location.occupied.is_(True)).scalar() or 0
+    total_racks = db.query(func.count(Location.id)).scalar() or 0
+    rack_reconciliation = reconcile_rack_occupancy(db)
+    pallets_in_racks = db.query(func.count(Pallet.id)).filter(
+        Pallet.current_location_id.isnot(None),
+        Pallet.status.notin_([PalletStatus.DISPATCHED, PalletStatus.CANCELLED]),
+    ).scalar() or 0
+
+    return {
+        "metrics": {
+            "total_pallets": total_pallets,
+            "in_staging": sum(
+                1 for pallet in pallets
+                if pallet.status in (PalletStatus.RECEIVED, PalletStatus.SCANNED, PalletStatus.WRAPPED, PalletStatus.READY_FOR_PUTAWAY)
+            ),
+            "qc_hold": status_counts[OperationalPalletStatus.QC_HOLD.value],
+            "partially_released": status_counts[OperationalPalletStatus.PARTIALLY_RELEASED.value],
+            "fully_qc_released": status_counts[OperationalPalletStatus.FULLY_QC_RELEASED.value],
+            "waiting_hold": status_counts[OperationalPalletStatus.WAITING_FOR_HOLD_TIME.value],
+            "ready_transfer": status_counts[OperationalPalletStatus.READY_TO_TRANSFER.value],
+            "transferred": status_counts[OperationalPalletStatus.TRANSFERRED_OUT.value],
+            "occupied_racks": occupied_racks,
+            "empty_racks": max(total_racks - occupied_racks, 0),
+        },
+        "status_counts": status_counts,
+        "status_exceptions": status_exceptions,
+        "reconciliation": {
+            "total_pallets": total_pallets,
+            "categorized_pallets": categorized_pallets,
+            "uncategorized_pallets": total_pallets - categorized_pallets,
+            "status_counts_reconcile": categorized_pallets == total_pallets,
+            "pallets_with_current_location": pallets_in_racks,
+            "rack_occupancy_reconciles": rack_reconciliation["reconciles"],
+        },
+        "rack_reconciliation": rack_reconciliation,
+        "pallet_statuses": pallet_statuses,
+        "ready_pallets": ready_pallets[:10],
     }

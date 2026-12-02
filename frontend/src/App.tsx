@@ -50,6 +50,7 @@ const AppContent: React.FC = () => {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/" element={<ProtectedRoute><HomeRedirect /></ProtectedRoute>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
         <Route
           path="/dashboard"
           element={
@@ -143,7 +144,6 @@ const AppContent: React.FC = () => {
           }
         />
       </Routes>
-      <Routes><Route path="*" element={<Navigate to="/" replace />} /></Routes>
     </Router>
   );
 };

@@ -1,5 +1,5 @@
 import api from './api';
-import { Pallet, PalletStatus, LoadType, Location } from '../types';
+import { Pallet, PalletItemLine, PalletStatus, LoadType, Location } from '../types';
 
 export interface PalletCreate {
   pallet_id: string;
@@ -9,6 +9,13 @@ export interface PalletCreate {
   quantity?: number;
   load_type: LoadType;
   production_datetime?: string;
+  item_lines?: Array<{
+    barcode?: string;
+    item_code?: string;
+    control_number?: string;
+    batch_number?: string;
+    quantity: number;
+  }>;
 }
 
 export interface PalletScan {
@@ -40,6 +47,15 @@ export const palletService = {
   async getPallet(id: number): Promise<Pallet> {
     const response = await api.get<Pallet>(`/pallets/${id}`);
     return response.data;
+  },
+
+  async getPalletItemLines(id: number): Promise<PalletItemLine[]> {
+    const response = await api.get<{ item_lines: PalletItemLine[] }>(`/pallets/${id}/item-lines`);
+    return response.data.item_lines;
+  },
+
+  async reverseQcAllocation(palletId: number, lineId: number, allocationId: number, quantity: number, reason: string): Promise<void> {
+    await api.post(`/pallets/${palletId}/item-lines/${lineId}/allocations/${allocationId}/reverse`, { quantity, reason });
   },
 
   async createPallet(pallet: PalletCreate): Promise<Pallet> {
@@ -74,6 +90,20 @@ export const palletService = {
 
   async putawayPallet(data: PalletPutaway): Promise<Pallet> {
     const response = await api.post<Pallet>('/pallets/putaway', data);
+    return response.data;
+  },
+
+  async movePallet(palletId: string, destinationLocationCode: string, reason: string): Promise<Pallet> {
+    const response = await api.post<Pallet>('/pallets/move', {
+      pallet_id: palletId,
+      destination_location_code: destinationLocationCode,
+      reason,
+    });
+    return response.data;
+  },
+
+  async removePalletFromRack(palletId: string, reason: string): Promise<Pallet> {
+    const response = await api.post<Pallet>('/pallets/remove-from-rack', { pallet_id: palletId, reason });
     return response.data;
   },
 

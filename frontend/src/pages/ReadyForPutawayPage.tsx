@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pallet, Location } from '../types';
 import { palletService } from '../services/pallets';
 import { locationService } from '../services/locations';
@@ -15,6 +15,7 @@ const ReadyForPutawayPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const rackQrInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     loadQueue();
@@ -111,17 +112,34 @@ const ReadyForPutawayPage: React.FC = () => {
               setScannedPalletId(event.target.value);
               const match = queue.find((item) => item.pallet_id === value);
               if (match) setSelectedPallet(match);
-            }} placeholder="Scan or enter pallet ID" />
+            }} onKeyDown={(event) => {
+              if (event.key !== 'Enter') return;
+              event.preventDefault();
+              const match = queue.find((item) => item.pallet_id === scannedPalletId.trim());
+              if (match) {
+                setSelectedPallet(match);
+                rackQrInputRef.current?.focus();
+              } else {
+                setError('Pallet is not in the ready-for-putaway queue');
+              }
+            }} autoFocus placeholder="Scan or enter pallet ID" />
           </div>
           <div className="form-group">
             <label className="label" htmlFor="putaway-rack-scan">Rack QR code</label>
-            <input id="putaway-rack-scan" className="input" value={scannedLocationQr} onChange={(event) => {
+            <input id="putaway-rack-scan" ref={rackQrInputRef} className="input" value={scannedLocationQr} onChange={(event) => {
               const value = event.target.value.trim();
               setScannedLocationQr(event.target.value);
-              const match = availableLocations.find((item) => item.qr_code_value === value || item.location_code === value);
+              const assigned = selectedPallet?.assigned_location;
+              const matchesAssignment = assigned && [assigned.qr_code_value, assigned.location_code].includes(value);
+              const match = matchesAssignment ? assigned : availableLocations.find((item) => item.qr_code_value === value || item.location_code === value);
               setSelectedLocation(match || null);
               if (value && !match) setError('Rack QR code is not an available location');
               else setError('');
+            }} onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void handlePutaway();
+              }
             }} placeholder="Scan rack label or enter its code" />
           </div>
         </div>

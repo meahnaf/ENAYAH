@@ -32,8 +32,9 @@ const AdminPage: React.FC = () => {
   useEffect(() => { void load(); }, []);
 
   const submit = async (event: FormEvent<HTMLFormElement>, action: (form: FormData) => Promise<void>) => {
+    const form = event.currentTarget;
     event.preventDefault(); setBusy(true); setError(''); setNotice('');
-    try { await action(new FormData(event.currentTarget)); event.currentTarget.reset(); await load(); setNotice('Changes saved'); }
+    try { await action(new FormData(form)); form.reset(); await load(); setNotice('Changes saved'); }
     catch (err: any) { setError(err.response?.data?.detail || 'Could not save changes'); }
     finally { setBusy(false); }
   };

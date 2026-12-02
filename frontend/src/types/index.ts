@@ -78,6 +78,8 @@ export interface Pallet {
   actual_release_datetime?: string;
   dispatched_datetime?: string;
   status: PalletStatus;
+  operational_status?: string | null;
+  operational_status_exceptions?: string[] | null;
   hold_reason?: string;
   hold_reason_details?: string;
   current_location_id?: number;
@@ -90,6 +92,28 @@ export interface Pallet {
   product?: Product;
   current_location?: Location;
   assigned_location?: Location;
+  item_lines?: PalletItemLine[];
+}
+
+export interface PalletItemLine {
+  id: number;
+  item_code?: string;
+  control_number?: string;
+  batch_number?: string;
+  quantity: number;
+  active: boolean;
+  qc_summary?: {
+    released_qty: number;
+    required_qty: number;
+    complete: boolean;
+    partial: boolean;
+  };
+  allocations?: Array<{
+    id: number;
+    quantity: number;
+    reversed_quantity: number;
+    effective_quantity: number;
+  }>;
 }
 
 export interface Transaction {
@@ -108,22 +132,37 @@ export interface Transaction {
 }
 
 export interface DashboardData {
-  today: {
-    received: number;
-    wrapped: number;
-    ready_for_putaway: number;
-    put_away: number;
-    released: number;
-    direct_out: number;
-    qc_pending: number;
-    over_48_hours: number;
-  };
-  backlog: {
-    unscanned: number;
-    waiting_for_wrapping: number;
-    ready_for_putaway: number;
-    qc_pending: number;
-    overdue_hold: number;
-    quarantine: number;
-  };
+    metrics: {
+      total_pallets: number;
+      in_staging: number;
+      qc_hold: number;
+      partially_released: number;
+      fully_qc_released: number;
+      waiting_hold: number;
+      ready_transfer: number;
+      transferred: number;
+      occupied_racks: number;
+      empty_racks: number;
+    };
+    status_counts: Record<string, number>;
+    status_exceptions: Array<{ pallet_id: string; status: string; exceptions: string[] }>;
+    reconciliation: {
+      total_pallets: number;
+      categorized_pallets: number;
+      uncategorized_pallets: number;
+      status_counts_reconcile: boolean;
+      pallets_with_current_location: number;
+      rack_occupancy_reconciles: boolean;
+    };
+    rack_reconciliation: {
+      occupied_locations_without_pallet: number;
+      pallets_without_occupied_flag: number;
+      pallets_without_location_record: number;
+      pallets_at_inactive_locations: number;
+      transferred_pallets_still_at_location: number;
+      duplicate_occupancy_groups: number;
+      reconciles: boolean;
+    };
+    pallet_statuses: Array<{ pallet_id: string; status: string; exceptions: string[] }>;
+    ready_pallets: Array<{ pallet_id: string; status: string; load_number?: string | null; received_datetime?: string | null }>;
 }

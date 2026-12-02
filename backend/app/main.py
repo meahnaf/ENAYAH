@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.api import auth, users, products, locations, pallets, transactions, dashboard, qr, settings as settings_api
+from app.api import auth, users, products, locations, pallets, transactions, dashboard, qr, settings as settings_api, qc
 
 app = FastAPI(
     title="Warehouse Pallet Tracking System",
@@ -28,6 +28,7 @@ app.include_router(transactions.router, prefix="/transactions", tags=["Transacti
 app.include_router(dashboard.router, prefix="/dashboard", tags=["Dashboard"])
 app.include_router(qr.router, prefix="/qr", tags=["QR Codes"])
 app.include_router(settings_api.router, prefix="/settings", tags=["Settings"])
+app.include_router(qc.router, prefix="/qc", tags=["QC Releases"])
 
 
 @app.get("/")

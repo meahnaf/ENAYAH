@@ -7,7 +7,7 @@ from app.core.database import Base
 class Transaction(Base):
     __tablename__ = "transactions"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     pallet_id = Column(Integer, ForeignKey("pallets.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     action = Column(String(50), nullable=False, index=True)

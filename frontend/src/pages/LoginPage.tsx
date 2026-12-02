@@ -76,13 +76,6 @@ const LoginPage: React.FC = () => {
           </button>
         </form>
 
-        <div style={{ marginTop: '20px', fontSize: '14px', color: '#6b7280' }}>
-          <p><strong>Demo Users:</strong></p>
-          <p>admin / warehouse123</p>
-          <p>warehouse / warehouse123</p>
-          <p>forklift / warehouse123</p>
-          <p>supervisor / warehouse123</p>
-        </div>
       </div>
     </div>
   );

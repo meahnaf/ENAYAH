@@ -1,4 +1,6 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Enum, Text, UniqueConstraint
+from datetime import datetime, timezone
+
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Enum, Text, UniqueConstraint, Index
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 from app.core.database import Base
@@ -25,27 +27,40 @@ class PalletStatus(str, enum.Enum):
     CANCELLED = "CANCELLED"
 
 
+class OperationalPalletStatus(str, enum.Enum):
+    QC_HOLD = "QC HOLD"
+    PARTIALLY_RELEASED = "PARTIALLY RELEASED"
+    FULLY_QC_RELEASED = "FULLY QC RELEASED"
+    WAITING_FOR_HOLD_TIME = "WAITING FOR HOLD TIME"
+    READY_TO_TRANSFER = "READY TO TRANSFER"
+    TRANSFERRED_OUT = "TRANSFERRED OUT"
+
+
 class Pallet(Base):
     __tablename__ = "pallets"
     __table_args__ = (
         UniqueConstraint("current_location_id", name="uq_pallets_current_location"),
         UniqueConstraint("assigned_location_id", name="uq_pallets_assigned_location"),
+        Index("ix_pallets_pallet_id", "pallet_id"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
-    pallet_id = Column(String(50), unique=True, index=True, nullable=False)
+    id = Column(Integer, primary_key=True)
+    pallet_id = Column(String(50), unique=True, nullable=False)
     load_number = Column(String(50), index=True)
-    product_id = Column(Integer, ForeignKey("products.id"))
-    batch_number = Column(String(50), index=True)
-    quantity = Column(Integer)
+    product_id = Column(Integer, ForeignKey("products.id"))  # Deprecated: use item_lines instead
+    batch_number = Column(String(50), index=True)  # Deprecated: use item_lines instead
+    quantity = Column(Integer)  # Deprecated: use item_lines instead
     load_type = Column(Enum(LoadType), nullable=False, default=LoadType.STORAGE)
+    production_datetime = Column(DateTime(timezone=True))
     
     # Timestamps
-    production_datetime = Column(DateTime(timezone=True))
-    received_datetime = Column(DateTime(timezone=True))
+    # received_datetime is the FIRST arrival timestamp - 48-hour hold starts here
+    # This timestamp is never reset when adding additional item lines
+    received_datetime = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     wrapped_datetime = Column(DateTime(timezone=True))
     ready_for_putaway_datetime = Column(DateTime(timezone=True))
     putaway_datetime = Column(DateTime(timezone=True))
+    # expected_release_datetime is received_datetime + 48 hours (fixed, not configurable)
     expected_release_datetime = Column(DateTime(timezone=True))
     actual_release_datetime = Column(DateTime(timezone=True))
     dispatched_datetime = Column(DateTime(timezone=True))

@@ -1,15 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Pallet, PalletStatus } from '../types';
+import { Pallet, PalletItemLine, PalletStatus } from '../types';
 import { palletService } from '../services/pallets';
+import { qcService, QCImportResult } from '../services/qc';
 
 const QCPage: React.FC = () => {
   const [qcPending, setQcPending] = useState<Pallet[]>([]);
   const [rackStock, setRackStock] = useState<Pallet[]>([]);
   const [selectedPallet, setSelectedPallet] = useState<Pallet | null>(null);
+  const [selectedLines, setSelectedLines] = useState<PalletItemLine[]>([]);
+  const [reversalDrafts, setReversalDrafts] = useState<Record<number, { quantity: string; reason: string }>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [reason, setReason] = useState('');
+  const [qcFile, setQcFile] = useState<File | null>(null);
+  const [pastedQc, setPastedQc] = useState('');
+  const [importResult, setImportResult] = useState<QCImportResult | null>(null);
 
   useEffect(() => {
     loadQcPending();
@@ -90,12 +96,83 @@ const QCPage: React.FC = () => {
     }
   };
 
+  const selectPallet = async (pallet: Pallet) => {
+    setSelectedPallet(pallet);
+    setSelectedLines([]);
+    setReversalDrafts({});
+    setReason('');
+    try {
+      setSelectedLines(await palletService.getPalletItemLines(pallet.id));
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Failed to load item-line QC allocations');
+    }
+  };
+
+  const handleReverseAllocation = async (line: PalletItemLine, allocation: NonNullable<PalletItemLine['allocations']>[number]) => {
+    const draft = reversalDrafts[allocation.id];
+    if (!selectedPallet || !draft?.reason.trim() || Number(draft.quantity) <= 0) return;
+    setLoading(true);
+    setError('');
+    setSuccess('');
+    try {
+      await palletService.reverseQcAllocation(selectedPallet.id, line.id, allocation.id, Number(draft.quantity), draft.reason.trim());
+      setSelectedLines(await palletService.getPalletItemLines(selectedPallet.id));
+      setSuccess(`QC allocation ${allocation.id} reversed by ${draft.quantity}. The reversal was recorded in pallet history.`);
+      setReversalDrafts((current) => ({ ...current, [allocation.id]: { quantity: '', reason: '' } }));
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Failed to reverse QC allocation');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const refreshQueues = async () => {
+    await loadQcPending();
+    setRackStock(await palletService.getPallets({ status: PalletStatus.IN_RACK_HOLD }));
+  };
+
+  const handleQcImport = async () => {
+    if (!qcFile && !pastedQc.trim()) return;
+    setLoading(true);
+    setError('');
+    setSuccess('');
+    try {
+      const result = qcFile ? await qcService.importCsv(qcFile) : await qcService.importPastedData(pastedQc);
+      setImportResult(result);
+      setSuccess(`QC import processed ${result.total_processed} rows; ${result.allocated_records || 0} allocations created.`);
+      setQcFile(null);
+      setPastedQc('');
+      await refreshQueues();
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'QC import failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div>
       <h1 style={{ marginBottom: '30px' }}>QC Management</h1>
 
       {error && <div className="alert alert-error">{error}</div>}
       {success && <div className="alert alert-success">{success}</div>}
+
+      <section className="card" aria-label="QC release import">
+        <h2>Import QC release data</h2>
+        <p>Upload a CSV exported from Excel, or paste tab-separated rows with Control Number, Product Code, Release Code, and Quantity.</p>
+        <div className="form-group">
+          <label className="label" htmlFor="qc-release-file">QC Excel or CSV file</label>
+          <input id="qc-release-file" type="file" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain" onChange={(event) => setQcFile(event.target.files?.[0] || null)} />
+        </div>
+        <div className="form-group">
+          <label className="label" htmlFor="qc-release-paste">Or paste Excel/CSV rows</label>
+          <textarea id="qc-release-paste" className="input" rows={4} value={pastedQc} onChange={(event) => setPastedQc(event.target.value)} placeholder="Control Number,Product Code,Release Code,Quantity" />
+        </div>
+        <button type="button" className="button button-primary" disabled={loading || (!qcFile && !pastedQc.trim())} onClick={() => void handleQcImport()}>
+          {loading ? 'Importing...' : 'Import and allocate QC'}
+        </button>
+        {importResult?.errors?.length ? <ul className="alert alert-warning">{importResult.errors.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul> : null}
+      </section>
 
       <div className="grid grid-2">
         <div className="card">
@@ -108,7 +185,7 @@ const QCPage: React.FC = () => {
               {qcPending.map((pallet) => (
                 <div
                   key={pallet.id}
-                  onClick={() => setSelectedPallet(pallet)}
+                  onClick={() => void selectPallet(pallet)}
                   style={{
                     padding: '12px',
                     border: '1px solid #e5e7eb',
@@ -134,7 +211,7 @@ const QCPage: React.FC = () => {
         <div className="card">
           <h2 style={{ marginBottom: '20px' }}>On-rack stock ({rackStock.length})</h2>
           {rackStock.length === 0 ? <div className="empty-state">No stock on rack</div> : rackStock.map((pallet) => (
-            <button key={pallet.id} type="button" onClick={() => { setSelectedPallet(pallet); setReason(''); }} className="button button-warning" style={{ display: 'block', width: '100%', marginBottom: 8 }}>
+            <button key={pallet.id} type="button" onClick={() => void selectPallet(pallet)} className="button button-warning" style={{ display: 'block', width: '100%', marginBottom: 8 }}>
               {pallet.pallet_id} · {pallet.current_location?.location_code || 'Location unknown'}
             </button>
           ))}
@@ -157,6 +234,29 @@ const QCPage: React.FC = () => {
                   Location: {selectedPallet.current_location?.location_code || 'N/A'}
                 </div>
               </div>
+
+              <section aria-label="QC allocation ledger" style={{ marginBottom: 20 }}>
+                <h3>QC allocation ledger</h3>
+                {selectedLines.map((line) => (
+                  <div key={line.id} style={{ borderTop: '1px solid #e5e7eb', padding: '10px 0' }}>
+                    <strong>{line.item_code || 'Unknown item'}</strong> · Control {line.control_number || 'Missing'} · Released {line.qc_summary?.released_qty ?? 0} / {line.quantity}
+                    {!line.active && <div>Inactive line · retained for history</div>}
+                    {line.allocations?.map((allocation) => (
+                      <div key={allocation.id} style={{ margin: '8px 0 12px 12px' }}>
+                        Allocation {allocation.id}: {allocation.effective_quantity} effective of {allocation.quantity}; {allocation.reversed_quantity} reversed
+                        {line.active && allocation.effective_quantity > 0 && (
+                          <div className="grid grid-2" style={{ marginTop: 6 }}>
+                            <input className="input" aria-label={`Reversal quantity ${allocation.id}`} type="number" min="0.01" max={allocation.effective_quantity} step="0.01" value={reversalDrafts[allocation.id]?.quantity || ''} onChange={(event) => setReversalDrafts((current) => ({ ...current, [allocation.id]: { quantity: event.target.value, reason: current[allocation.id]?.reason || '' } }))} placeholder="Quantity to reverse" />
+                            <input className="input" aria-label={`Reversal reason ${allocation.id}`} value={reversalDrafts[allocation.id]?.reason || ''} onChange={(event) => setReversalDrafts((current) => ({ ...current, [allocation.id]: { quantity: current[allocation.id]?.quantity || '', reason: event.target.value } }))} placeholder="Required correction reason" />
+                            <button type="button" className="button button-warning" disabled={loading || !reversalDrafts[allocation.id]?.reason.trim() || Number(reversalDrafts[allocation.id]?.quantity) <= 0 || Number(reversalDrafts[allocation.id]?.quantity) > allocation.effective_quantity} onClick={() => void handleReverseAllocation(line, allocation)}>Record partial reversal</button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                {selectedLines.length === 0 && <div className="empty-state">Loading item-line allocations...</div>}
+              </section>
 
               <div className="form-group">
                 <label className="label">Reason (for reject/hold)</label>

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Pallet, PalletStatus, LoadType, UserRole } from '../types';
+import { Pallet, PalletStatus, LoadType, UserRole, Location } from '../types';
 import { palletService } from '../services/pallets';
+import { locationService } from '../services/locations';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -17,6 +18,11 @@ const MasterLocatorPage: React.FC = () => {
   const [receivedTo, setReceivedTo] = useState('');
   const [overdueFilter, setOverdueFilter] = useState('all');
   const [selectedPallet, setSelectedPallet] = useState<Pallet | null>(null);
+  const [rackMoveMode, setRackMoveMode] = useState(false);
+  const [availableRacks, setAvailableRacks] = useState<Location[]>([]);
+  const [moveDestination, setMoveDestination] = useState('');
+  const [moveReason, setMoveReason] = useState('');
+  const [movementError, setMovementError] = useState('');
 
   useEffect(() => {
     loadPallets();
@@ -86,6 +92,48 @@ const MasterLocatorPage: React.FC = () => {
       setSelectedPallet(null);
     } catch (err: any) {
       window.alert(err.response?.data?.detail || 'Failed to place pallet on QC hold');
+    }
+  };
+
+  const beginRackMove = async () => {
+    if (!selectedPallet) return;
+    try {
+      const locations = await locationService.getAvailableLocations('RACK');
+      setAvailableRacks(locations.filter((item) => item.location_code !== selectedPallet.current_location?.location_code));
+      setMoveDestination('');
+      setMoveReason('');
+      setMovementError('');
+      setRackMoveMode(true);
+    } catch (err: any) {
+      setMovementError(err.response?.data?.detail || 'Failed to load available rack locations');
+    }
+  };
+
+  const moveSelectedPallet = async () => {
+    if (!selectedPallet || !moveDestination || !moveReason.trim()) return;
+    try {
+      const moved = await palletService.movePallet(selectedPallet.pallet_id, moveDestination, moveReason.trim());
+      await loadPallets();
+      setSelectedPallet(moved);
+      setRackMoveMode(false);
+      setMovementError('');
+    } catch (err: any) {
+      setMovementError(err.response?.data?.detail || 'Failed to move pallet');
+    }
+  };
+
+  const removeSelectedPallet = async () => {
+    if (!selectedPallet) return;
+    const reason = window.prompt('Reason for removing this pallet from its location:');
+    if (!reason?.trim()) return;
+    try {
+      const removed = await palletService.removePalletFromRack(selectedPallet.pallet_id, reason.trim());
+      await loadPallets();
+      setSelectedPallet(removed);
+      setRackMoveMode(false);
+      setMovementError('');
+    } catch (err: any) {
+      setMovementError(err.response?.data?.detail || 'Failed to remove pallet from rack');
     }
   };
 
@@ -232,7 +280,7 @@ const MasterLocatorPage: React.FC = () => {
                     <td>{pallet.product?.product_name || pallet.product?.product_code || 'N/A'}</td>
                     <td>{pallet.batch_number || 'N/A'}</td>
                     <td>{pallet.quantity || 'N/A'}</td>
-                    <td>{pallet.current_location?.location_code || 'N/A'}</td>
+                    <td>{pallet.current_location ? `${pallet.current_location.location_code} · ${pallet.current_location.rack || '—'}/${pallet.current_location.level || '—'}/${pallet.current_location.position || '—'}` : 'N/A'}</td>
                     <td>{formatDate(pallet.received_datetime)}</td>
                     <td>{formatDate(pallet.expected_release_datetime)}</td>
                     <td>
@@ -294,7 +342,9 @@ const MasterLocatorPage: React.FC = () => {
             </div>
             <div>
               <label className="label">Current Location</label>
-              <div>{selectedPallet.current_location?.location_code || 'N/A'}</div>
+              <div>{selectedPallet.current_location
+                ? `${selectedPallet.current_location.location_code} · Rack ${selectedPallet.current_location.rack || '—'} · Level ${selectedPallet.current_location.level || '—'} · Position ${selectedPallet.current_location.position || '—'}`
+                : 'N/A'}</div>
             </div>
             <div>
               <label className="label">Received</label>
@@ -326,6 +376,17 @@ const MasterLocatorPage: React.FC = () => {
             >
               View Full History
             </button>
+            {hasRole([UserRole.FORKLIFT, UserRole.SUPERVISOR, UserRole.ADMIN]) &&
+              selectedPallet.current_location_id && selectedPallet.status !== PalletStatus.DISPATCHED && (
+                <>
+                  <button onClick={() => void beginRackMove()} className="button button-primary" style={{ marginRight: '10px' }}>
+                    Move to another rack
+                  </button>
+                  <button onClick={() => void removeSelectedPallet()} className="button button-warning">
+                    Remove from rack
+                  </button>
+                </>
+              )}
             {hasRole([UserRole.SUPERVISOR, UserRole.QC, UserRole.ADMIN]) &&
               selectedPallet.load_type === LoadType.STORAGE &&
               [PalletStatus.IN_RACK_HOLD, PalletStatus.RELEASE_ELIGIBLE].includes(selectedPallet.status) &&
@@ -348,6 +409,30 @@ const MasterLocatorPage: React.FC = () => {
                 </button>
               )}
           </div>
+          {rackMoveMode && (
+            <div className="card" style={{ marginTop: '16px' }}>
+              <h3>Move pallet to a configured rack location</h3>
+              {movementError && <div className="alert alert-error">{movementError}</div>}
+              <label className="label" htmlFor="rack-move-destination">Available destination</label>
+              <select id="rack-move-destination" className="input" value={moveDestination} onChange={(event) => setMoveDestination(event.target.value)}>
+                <option value="">Select a location</option>
+                {availableRacks.map((rack) => (
+                  <option key={rack.id} value={rack.location_code}>
+                    {rack.location_code} · Rack {rack.rack || '—'} · Level {rack.level || '—'} · Position {rack.position || '—'}
+                  </option>
+                ))}
+              </select>
+              <label className="label" htmlFor="rack-move-reason">Movement reason</label>
+              <input id="rack-move-reason" className="input" value={moveReason} onChange={(event) => setMoveReason(event.target.value)} />
+              <button className="button button-primary" disabled={!moveDestination || !moveReason.trim()} onClick={() => void moveSelectedPallet()} style={{ marginTop: 12, marginRight: 8 }}>
+                Confirm move
+              </button>
+              <button className="button button-warning" onClick={() => setRackMoveMode(false)} style={{ marginTop: 12 }}>
+                Cancel
+              </button>
+            </div>
+          )}
+          {movementError && !rackMoveMode && <div className="alert alert-error" style={{ marginTop: 12 }}>{movementError}</div>}
         </div>
       )}
     </div>
